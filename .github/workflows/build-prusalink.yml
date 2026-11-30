@@ -72,9 +72,13 @@ jobs:
         run: go run ./cmd/compose-build --config contrib/prusa-driver-prusalink/build.yaml
 
       - name: Record the sha256 and the commit this binary was built from
+        working-directory: bin
         run: |
-          sha256sum bin/server-prusalink | tee bin/server-prusalink.sha256
-          echo "$BUILD_REF" >bin/server-prusalink.commit
+          # The bare filename, not bin/server-prusalink: this file is
+          # downloaded and checked next to the binary, not from this
+          # checkout, and "sha256sum -c" matches the name byte for byte.
+          sha256sum server-prusalink | tee server-prusalink.sha256
+          echo "$BUILD_REF" >server-prusalink.commit
 
       - name: Upload server-prusalink
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
