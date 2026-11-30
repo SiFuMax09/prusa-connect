@@ -89,10 +89,25 @@ jobs:
         # that regression fails here instead of on a server.
         run: make embedded-app-check
 
-      - name: Compose the server binary
-        run: go run ./cmd/compose-build --config contrib/prusa-driver-prusalink/build.yaml
+      - name: Compute the version to stamp
+        run: |
+          echo "BUILD_VERSION=$(tr -d '[:space:]' <VERSION)+$(git rev-parse --short=12 "$BUILD_REF")" >>"$GITHUB_ENV"
 
-      - name: Record the sha256 and the commit this binary was built from
+      - name: Compose the server binary
+        # compose-build takes no --ldflags of its own, but go build still
+        # reads GOFLAGS, so the version is stamped the same way
+        # scripts/build-version.sh and the Makefile's VERSION_LDFLAGS do it
+        # for a release build: VERSION, a plus and the short commit. A
+        # build with an empty version string is not just cosmetic - a
+        # module's declared core range compares against it, and an empty
+        # or "0.0.0" version satisfies no range, so every extension fails
+        # to start with ROUTE_NOT_FOUND-adjacent "core range" errors.
+        env:
+          STAMP: -X=github.com/prusa3d/prusa-connect/internal/kernel/version.stamped=${{ env.BUILD_VERSION }}
+        run: |
+          GOFLAGS="-ldflags=$STAMP" go run ./cmd/compose-build --config contrib/prusa-driver-prusalink/build.yaml
+
+      - name: Record the sha256, the commit and the version this binary was built from
         working-directory: bin
         run: |
           # The bare filename, not bin/server-prusalink: this file is
@@ -100,6 +115,7 @@ jobs:
           # checkout, and "sha256sum -c" matches the name byte for byte.
           sha256sum server-prusalink | tee server-prusalink.sha256
           echo "$BUILD_REF" >server-prusalink.commit
+          echo "$BUILD_VERSION" >server-prusalink.version
 
       - name: Upload server-prusalink
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -109,6 +125,7 @@ jobs:
             bin/server-prusalink
             bin/server-prusalink.sha256
             bin/server-prusalink.commit
+            bin/server-prusalink.version
           retention-days: 14
 
   publish:
@@ -147,10 +164,12 @@ jobs:
         run: |
           set -eu
           SHA256="$(cut -d' ' -f1 bin/server-prusalink.sha256)"
+          VERSION="$(cat bin/server-prusalink.version)"
           NOTES="Automated build: prusa3d/prusa-connect's main plus the connectors in
           contrib/prusa-driver-prusalink (prusalink, prusalink-push), rebuilt on every
           push to main - including the daily upstream sync.
 
+          Stamped version: $VERSION
           Built from commit: $BUILD_REF
           sha256 (server-prusalink): $SHA256"
 
@@ -161,6 +180,6 @@ jobs:
           fi
 
           gh release upload prusalink-latest \
-            bin/server-prusalink bin/server-prusalink.sha256 \
+            bin/server-prusalink bin/server-prusalink.sha256 bin/server-prusalink.version \
             contrib/prusa-driver-prusalink/install-server-prusalink.sh \
             --clobber
