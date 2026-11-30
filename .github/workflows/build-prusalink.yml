@@ -1,0 +1,58 @@
+name: Build server-prusalink
+
+# Builds the composed server binary that carries the two connectors in
+# contrib/prusa-driver-prusalink (prusalink, prusalink-push), with
+# compose-build, on every push that touches that directory or this file, and
+# on demand. Nothing in the core is changed by this: compose-build generates
+# a throwaway module of blank imports around the core and the adapter and
+# builds that. See contrib/prusa-driver-prusalink/README.md for what the two
+# connectors do.
+
+on:
+  push:
+    paths:
+      - contrib/prusa-driver-prusalink/**
+      - .github/workflows/build-prusalink.yml
+  pull_request:
+    paths:
+      - contrib/prusa-driver-prusalink/**
+      - .github/workflows/build-prusalink.yml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: go test + compose-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test the driver module on its own
+        working-directory: contrib/prusa-driver-prusalink
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Compose the server binary
+        run: go run ./cmd/compose-build --config contrib/prusa-driver-prusalink/build.yaml
+
+      - name: Upload server-prusalink
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: server-prusalink
+          path: bin/server-prusalink
+          retention-days: 14

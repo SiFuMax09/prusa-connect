@@ -1,0 +1,77 @@
+name: Sync from upstream
+
+# Keeps this fork's main branch caught up with prusa3d/prusa-connect. Runs
+# daily and on demand, merges upstream/main into main (a merge, not a
+# rebase, so a bot pushing repeatedly never rewrites history that was
+# already pushed), and pushes the result here.
+#
+# A merge conflict stops the run rather than guessing a resolution: the
+# summary step then says so, and the fix is a normal local
+# `git fetch upstream && git merge upstream/main`, resolved by hand and
+# pushed once.
+#
+# This only ever reads prusa3d/prusa-connect and writes to this fork
+# (SiFuMax09/prusa-connect). It never pushes to upstream.
+
+on:
+  schedule:
+    # 04:00 UTC, well clear of any midnight-rollover scheduling spikes.
+    - cron: "0 4 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Merge upstream/main into main
+    runs-on: ubuntu-latest
+    if: github.repository != 'prusa3d/prusa-connect'
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Configure the sync bot's identity
+        run: |
+          git config user.name "sync-upstream[bot]"
+          git config user.email "actions@users.noreply.github.com"
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/prusa3d/prusa-connect.git
+          git fetch upstream main
+
+      - name: Merge upstream/main
+        id: merge
+        run: |
+          set +e
+          git merge --no-edit -m "Merge upstream/main into main" upstream/main
+          status=$?
+          set -e
+
+          if [ "$status" -ne 0 ]; then
+            echo "conflict=true" >>"$GITHUB_OUTPUT"
+            git merge --abort || true
+
+            exit 1
+          fi
+
+          echo "conflict=false" >>"$GITHUB_OUTPUT"
+
+      - name: Push
+        if: steps.merge.outputs.conflict == 'false'
+        run: git push origin main
+
+      - name: Report a conflict
+        if: failure() && steps.merge.outputs.conflict == 'true'
+        run: |
+          echo "::error::upstream/main no longer merges cleanly into main." \
+            "Resolve it locally: git fetch upstream && git merge upstream/main," \
+            "fix the conflicts, then push." >>"$GITHUB_STEP_SUMMARY"

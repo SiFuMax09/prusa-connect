@@ -1,0 +1,22 @@
+# Build configuration for compose-build. Produces a prusa-connect server
+# binary that carries both connectors in this module ("prusalink" and
+# "prusalink-push"), built against the core checkout this directory lives
+# beside (two levels up, the root of this fork).
+#
+#   make compose-build CONFIG=contrib/prusa-driver-prusalink/build.yaml
+#
+# run from the repository root. Nothing in the core is modified: no blank
+# import, no adoption list entry, no row in adapters/tags.json. See
+# ../../contrib/prusa-driver-prusalink/README.md for what the two connectors
+# do and for .github/workflows/build-prusalink.yml, which runs this on every
+# push.
+core:
+  path: ../..
+
+adapters:
+  - module: web-sache.de/prusa-driver-prusalink
+    path: .
+
+config: ../../config/config.yaml
+variant: full
+output: ../../bin/server-prusalink
