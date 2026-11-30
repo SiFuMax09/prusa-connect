@@ -62,11 +62,32 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        with:
+          package_json_file: packages/typescript/package.json
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
       - name: Test the driver module on its own
         working-directory: contrib/prusa-driver-prusalink
         run: |
           go vet ./...
           go test ./...
+
+      - name: Build the web app into the embed directory and check it serves
+        # Without this, the compose-build below links a binary with no
+        # route at "/": the frontend is embedded at build time, not served
+        # from disk, so skipping it is not a smaller build, it is a server
+        # with no web app and ROUTE_NOT_FOUND on every page (what the first
+        # prusalink-latest build shipped). embedded-app-check builds
+        # embed-app's output into cmd/demo and reads a real page from it, so
+        # that regression fails here instead of on a server.
+        run: make embedded-app-check
 
       - name: Compose the server binary
         run: go run ./cmd/compose-build --config contrib/prusa-driver-prusalink/build.yaml
