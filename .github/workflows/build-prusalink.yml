@@ -111,6 +111,8 @@ jobs:
 
       - name: Move the "prusalink-latest" tag to this commit
         run: |
+          git config user.name "prusalink-build[bot]"
+          git config user.email "actions@users.noreply.github.com"
           git tag -f prusalink-latest "$BUILD_REF" -m "Latest automated build of server-prusalink"
           git push --force origin prusalink-latest
 
