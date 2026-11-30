@@ -2,22 +2,39 @@ name: Build server-prusalink
 
 # Builds the composed server binary that carries the two connectors in
 # contrib/prusa-driver-prusalink (prusalink, prusalink-push), with
-# compose-build, on every push that touches that directory or this file, and
-# on demand. Nothing in the core is changed by this: compose-build generates
-# a throwaway module of blank imports around the core and the adapter and
+# compose-build, and publishes it to the rolling "prusalink-latest" release.
+#
+# Runs on every push to main AND whenever "Sync from upstream" finishes -
+# both are needed. A push made with the default GITHUB_TOKEN (which is how
+# sync-upstream.yml pushes its merge commit) does not itself fire another
+# workflow's `push` trigger, to stop runs from chaining forever;
+# `workflow_run` is the trigger GitHub exempts from that rule, which is why
+# it is listed here too. Together they are the whole chain this is for: pull
+# prusa3d/prusa-connect's latest commits in once a day, then build with the
+# driver still on top of them every time that happens - and also on a push
+# of our own, and on demand.
+#
+# Nothing in the core is changed by any of this: compose-build generates a
+# throwaway module of blank imports around the core and the adapter and
 # builds that. See contrib/prusa-driver-prusalink/README.md for what the two
 # connectors do.
 
 on:
   push:
-    paths:
-      - contrib/prusa-driver-prusalink/**
-      - .github/workflows/build-prusalink.yml
+    branches: [main]
   pull_request:
     paths:
       - contrib/prusa-driver-prusalink/**
       - .github/workflows/build-prusalink.yml
+  workflow_run:
+    workflows: ["Sync from upstream"]
+    types: [completed]
   workflow_dispatch: {}
+
+# The commit to build: the sync's own head when this ran because of it,
+# otherwise whatever ref normally triggered this run.
+env:
+  BUILD_REF: ${{ github.event.workflow_run.head_sha || github.sha }}
 
 permissions:
   contents: read
@@ -25,6 +42,9 @@ permissions:
 jobs:
   build:
     name: go test + compose-build
+    # Skip quietly when the sync run itself failed: there is nothing new to
+    # build, and the sync workflow already reported that failure.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -33,6 +53,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          ref: ${{ env.BUILD_REF }}
           persist-credentials: false
 
       - name: Set up Go
@@ -50,9 +71,69 @@ jobs:
       - name: Compose the server binary
         run: go run ./cmd/compose-build --config contrib/prusa-driver-prusalink/build.yaml
 
+      - name: Record the sha256 and the commit this binary was built from
+        run: |
+          sha256sum bin/server-prusalink | tee bin/server-prusalink.sha256
+          echo "$BUILD_REF" >bin/server-prusalink.commit
+
       - name: Upload server-prusalink
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: server-prusalink
-          path: bin/server-prusalink
+          path: |
+            bin/server-prusalink
+            bin/server-prusalink.sha256
+            bin/server-prusalink.commit
           retention-days: 14
+
+  publish:
+    name: Publish the rolling prusalink-latest release
+    needs: build
+    # Not for a pull request: a fork of this repo, or a branch here that is
+    # not main yet, should not move the release an operator's server trusts.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ env.BUILD_REF }}
+          persist-credentials: true
+
+      - name: Download the build
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: server-prusalink
+          path: bin
+
+      - name: Move the "prusalink-latest" tag to this commit
+        run: |
+          git tag -f prusalink-latest "$BUILD_REF" -m "Latest automated build of server-prusalink"
+          git push --force origin prusalink-latest
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          SHA256="$(cut -d' ' -f1 bin/server-prusalink.sha256)"
+          NOTES="Automated build: prusa3d/prusa-connect's main plus the connectors in
+          contrib/prusa-driver-prusalink (prusalink, prusalink-push), rebuilt on every
+          push to main - including the daily upstream sync.
+
+          Built from commit: $BUILD_REF
+          sha256 (server-prusalink): $SHA256"
+
+          if gh release view prusalink-latest >/dev/null 2>&1; then
+            gh release edit prusalink-latest --notes "$NOTES"
+          else
+            gh release create prusalink-latest --title "server-prusalink (latest automated build)" --notes "$NOTES"
+          fi
+
+          gh release upload prusalink-latest \
+            bin/server-prusalink bin/server-prusalink.sha256 \
+            contrib/prusa-driver-prusalink/install-server-prusalink.sh \
+            --clobber

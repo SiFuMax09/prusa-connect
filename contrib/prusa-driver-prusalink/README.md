@@ -5,6 +5,26 @@ A connector module for a self-hosted **Prusa Connect Local** server
 web server on 8-bit and Buddy-firmware Prusa printers
 (`github.com/prusa3d/Prusa-Link`).
 
+## Getting the latest build onto a server
+
+`.github/workflows/build-prusalink.yml` rebuilds `server-prusalink` from this
+fork's `main` on every push to it, and also whenever
+`.github/workflows/sync-upstream.yml` has merged
+`prusa3d/prusa-connect`'s latest commits in - so a server always has a build
+that is both current and carries this driver. Every such build replaces the
+assets on the rolling **`prusalink-latest`** release.
+
+On the server, as root:
+
+```bash
+curl -fsSL https://github.com/SiFuMax09/prusa-connect/releases/download/prusalink-latest/install-server-prusalink.sh | bash
+```
+
+`install-server-prusalink.sh` downloads the binary and its `sha256sum -c`
+checksum from that release, stops `prusa-connect`, backs the running binary
+up once to `prusa-connect.orig`, installs the new one and restarts. Run it
+again any time to pick up whatever was built most recently.
+
 ## Why this file exists
 
 The original version of this driver was built and installed on
