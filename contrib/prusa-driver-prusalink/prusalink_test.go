@@ -163,6 +163,69 @@ func TestPushRegistersAndAdmits(t *testing.T) {
 	}
 }
 
+// TestPushAcceptsSDKHeaderFingerprint posts telemetry the way
+// Prusa-Connect-SDK-Printer 0.8.1 does: fingerprint and token in headers, a
+// body carrying only the state and readings.
+func TestPushAcceptsSDKHeaderFingerprint(t *testing.T) {
+	driver, err := NewPush(connectorapi.Spec{Type: TypePush})
+	if err != nil {
+		t.Fatalf("NewPush: %v", err)
+	}
+
+	inbound := driver.(connectorapi.Inbound)
+	admitted := make(chan connectorapi.Session, 1)
+	arrivals := fakeArrivals{admit: func(context.Context, connectorapi.Identity) (connectorapi.Set, error) {
+		return inbound.Baseline(), nil
+	}, arrived: func(_ context.Context, s connectorapi.Session) error {
+		admitted <- s
+
+		return nil
+	}}
+
+	handler, err := inbound.Handler(arrivals)
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	for _, path := range []string{"/p/telemetry", "/p/events"} {
+		body := `{"state": "IDLE", "temp_nozzle": 18.6, "temp_bed": 18.0}`
+		if path == "/p/events" {
+			body = `{"event": "INFO", "source": "WUI", "data": {}, "state": "IDLE"}`
+		}
+
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, bytes.NewReader([]byte(body)))
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Fingerprint", "d1f0a0c2b3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0")
+		req.Header.Set("Token", "SOMETOKEN")
+		req.Header.Set("Timestamp", "1733140000.3")
+		req.Header.Set("User-Agent", "Prusa-Connect-SDK-Printer/0.8.1")
+		req.Header.Set("User-Agent-Printer", "1.3.1")
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+		_ = resp.Body.Close()
+
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("POST %s: unexpected status %s", path, resp.Status)
+		}
+	}
+
+	select {
+	case <-admitted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("device was never admitted")
+	}
+}
+
 type fakeArrivals struct {
 	admit   func(context.Context, connectorapi.Identity) (connectorapi.Set, error)
 	arrived func(context.Context, connectorapi.Session) error

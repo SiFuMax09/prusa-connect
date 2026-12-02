@@ -218,6 +218,17 @@ type wireEvent struct {
 	Event       string `json:"event"`
 }
 
+// fingerprintOf is the printer's fingerprint as Prusa-Connect-SDK-Printer
+// 0.8.x (PrusaLink 0.8.1) sends it: in the Fingerprint header of every
+// request, never in the body. A body field is still honoured as a fallback.
+func fingerprintOf(r *http.Request, fromBody string) string {
+	if fp := r.Header.Get("Fingerprint"); fp != "" {
+		return fp
+	}
+
+	return fromBody
+}
+
 func (d *PushDriver) onTelemetry(w http.ResponseWriter, r *http.Request, arrivals connectorapi.Arrivals) {
 	var tel wireTelemetry
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&tel); err != nil {
@@ -226,6 +237,7 @@ func (d *PushDriver) onTelemetry(w http.ResponseWriter, r *http.Request, arrival
 		return
 	}
 
+	tel.Fingerprint = fingerprintOf(r, tel.Fingerprint)
 	if tel.Fingerprint == "" {
 		http.Error(w, "no fingerprint", http.StatusBadRequest)
 
@@ -260,7 +272,7 @@ func (d *PushDriver) onEvent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d.mu.Lock()
-	dev := d.devices[ev.Fingerprint]
+	dev := d.devices[fingerprintOf(r, ev.Fingerprint)]
 	d.mu.Unlock()
 
 	if dev == nil {
